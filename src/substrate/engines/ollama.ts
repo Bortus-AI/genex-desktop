@@ -415,8 +415,8 @@ function translateStreamFailure(
 
 /** The pi-ai provider and model a completion runs on, and what the model reports it can do. */
 interface OllamaProvider {
-  models: never;
-  model: never;
+  models: unknown;
+  model: { input: string[]; maxTokens: number };
   thinking: boolean;
   tools: boolean;
 }
@@ -630,12 +630,11 @@ export class OllamaEngine implements Engine {
         api: openAICompletionsApi(),
       }) as never,
     );
-    const thinking = Boolean((model as { reasoning?: boolean }).reasoning);
-    return { models: this.#models as never, model: model as never, thinking, tools: Boolean(model.supportsTools) };
+    return { models: this.#models, model, thinking: model.reasoning, tools: model.supportsTools };
   }
 
   /** pi-ai's description of one installed model, from what the server says about it. */
-  async #providerModel(modelId: string): Promise<Record<string, unknown>> {
+  async #providerModel(modelId: string) {
     let contextWindow = DEFAULT_CONTEXT_TOKENS;
     let thinking = false;
     let vision = false;
@@ -699,13 +698,16 @@ export class OllamaEngine implements Engine {
     attempt: StreamAttempt,
   ): Promise<CompleteResponse> {
     const modelId = attempt.model;
+    const maxTokens = request.fitReplyToContext
+      ? Math.min(request.maxTokens ?? model.maxTokens, model.maxTokens)
+      : request.maxTokens;
     try {
-      const stream = (models as unknown as { stream: PiStreamFn }).stream(model, context, {
+      const stream = (models as { stream: PiStreamFn }).stream(model, context, {
         fetch: longHaulFetch(request.signal),
         // Without this, the OpenAI client's 10-minute default cuts long builds mid-turn.
         timeoutMs: Math.min(request.timeoutMs ?? this.#timeoutMs, this.#timeoutMs),
         ...(request.signal ? { signal: request.signal } : {}),
-        ...(request.maxTokens ? { maxTokens: request.maxTokens } : {}),
+        ...(maxTokens ? { maxTokens } : {}),
         ...(thinking && request.effort ? { reasoningEffort: normalizeEffort(request.effort) } : {}),
       });
       await drainPiStream(stream, request, this.id);

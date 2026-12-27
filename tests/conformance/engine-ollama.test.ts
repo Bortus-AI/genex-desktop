@@ -435,6 +435,28 @@ describe("raising an Ollama model's context", () => {
 });
 
 describe("ollama engine completions (real pi-ai over real HTTP)", () => {
+  it("limits plans to the loaded model's reply budget without changing ordinary completions", async () => {
+    const server = await fake({ loaded: [{ name: "qwen3.6:27b", context_length: 4096 }] });
+    const engine = new OllamaEngine({ host: server.host });
+    const [model] = await engine.models();
+    assert.ok(model);
+    assert.equal(model.maxTokens, 1024);
+    const request = { model: model.id, messages: [{ role: "user" as const, content: "Plan a garden" }] };
+    await engine.complete({ ...request, fitReplyToContext: true });
+    await engine.complete({ ...request, fitReplyToContext: true, maxTokens: 128 });
+    await engine.complete({ ...request, fitReplyToContext: true, maxTokens: 4096 });
+    await engine.complete(request);
+    await engine.complete({ ...request, maxTokens: 4096 });
+
+    const limits = server.requests
+      .filter((call) => call.path === "/v1/chat/completions")
+      .map((call) => {
+        const body = call.body as { max_tokens?: number; max_completion_tokens?: number };
+        return body.max_tokens ?? body.max_completion_tokens;
+      });
+    assert.deepEqual(limits, [model.maxTokens, 128, model.maxTokens, undefined, 4096]);
+  });
+
   it("streams text deltas and returns an appendable assistant message", async () => {
     const server = await fake({ replies: [{ text: "Here is a three.js pong game." }] });
     const engine = new OllamaEngine({ host: server.host });
